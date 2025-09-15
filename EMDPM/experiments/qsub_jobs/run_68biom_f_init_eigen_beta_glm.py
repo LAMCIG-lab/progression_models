@@ -14,7 +14,8 @@ args = parser.parse_args()
 current_candidate = args.candidate
 
 df = pd.read_csv("/data01/bgutman/MRI_data/PPMI/data_ppmi_pd.csv")
-df_K = pd.read_csv("/data01/bgutman/LEGACY/Skoltech/datasets/Connectomes/mean_NORM_con_22.csv")
+# df_K = pd.read_csv("/data01/bgutman/LEGACY/Skoltech/datasets/Connectomes/mean_NORM_con_22.csv")
+df_K = pd.read_csv("/data01/bgutman/LEGACY/Skoltech/datasets/Connectomes/mean_NORM_con_min_edges=3__sparsity=0.3.csv")
 n_biomarkers = 68
 
 ## remove non-longitudinal observations
@@ -80,19 +81,12 @@ grouped = patient_df.groupby("subj_id")[["NSD_STAGE", "NHY"]].mean().dropna()
 
 nsd = df["NSD_STAGE"].to_numpy()
 
-
-
 def _z(x):
     x = np.asarray(x, float)
     m = np.nanmean(x); s = np.nanstd(x)
     return (x - m) / (s if np.isfinite(s) and s > 0 else 1.0)
 
 def build_severity_index(df):
-    """
-    Make a single severity outcome that *increases* with disease.
-    MCATOT tends to *decrease* with worse disease, so we negate it.
-    TD_score and PIGD_score increase with disease.
-    """
     moca = _z(df["MCATOT"].to_numpy())        # higher is better
     td   = _z(df["TD_score"].to_numpy())
     pigd = _z(df["PIGD_score"].to_numpy())
@@ -100,12 +94,7 @@ def build_severity_index(df):
     return S
 
 def fit_mixedlm_beta_from_clinical(df, ids, dt, t_max, verbose=False, rng=None):
-    """
-    Mixed effects:  severity ~ dt  + (1 | id)
-    Then beta_i ≈ random_intercept_i / slope_dt.
-    Finally shift so min(beta)>=0 and clip to [0, t_max].
-    Returns initial_beta aligned to np.unique(ids), a pid->beta dict, and the fit result.
-    """
+
     if rng is None:
         rng = np.random.default_rng(0)
 
@@ -123,15 +112,8 @@ def fit_mixedlm_beta_from_clinical(df, ids, dt, t_max, verbose=False, rng=None):
     model = smf.mixedlm("S ~ dt", data=dfm, groups=dfm["id"], re_formula="1")
     result = None
     for meth in ("bfgs", "nm"):
-        try:
-            result = model.fit(method=meth, reml=True, maxiter=500, disp=False)
-            if verbose:
-                print(f"[MixedLM] method={meth} converged; llf={result.llf:.3f}")
-            break
-        except Exception as e:
-            if verbose:
-                print(f"[MixedLM] {meth} failed: {e}")
-            result = None
+        result = model.fit(method=meth, reml=True, maxiter=500, disp=False)
+        break
 
     # get slope k (fixed effect of dt)
     if result is not None and result.converged:
@@ -162,9 +144,10 @@ def fit_mixedlm_beta_from_clinical(df, ids, dt, t_max, verbose=False, rng=None):
     pid_to_beta = {pid: initial_beta[i] for i, pid in enumerate(unique_ids)}
 
     if verbose:
-        print("β_init summary:", pd.Series(initial_beta).describe())
+        print("beta_init summary:", pd.Series(initial_beta).describe())
 
     return initial_beta, pid_to_beta, result
+
 
 initial_beta, pid_to_beta, _ = fit_mixedlm_beta_from_clinical(df=df, 
                                                               ids=ids,
@@ -178,11 +161,19 @@ initial_beta, pid_to_beta, _ = fit_mixedlm_beta_from_clinical(df=df,
 ### INITIALIZE F
 f_init_list = initialize_f_eigen(K=K, 
                                  jitter_strength=0.05, 
-                                 n_eigs=5,
+                                 n_eigs=100,
                                  rng=np.random.RandomState(75)
                                  )
 assert 0 <= current_candidate < f_init_list.shape[0]
 f_init = f_init_list[current_candidate]
+
+
+f_rand_list = []
+for i in range(100):
+    f_rand_list.append(np.random.uniform(0.0, 0.3, n_biomarkers))
+    
+#f_init = f_rand_list[current_candidate]
+
 
 ### DATA SPLIT
 
@@ -230,7 +221,7 @@ beta_val = em.transform(X_val)
 
 out_dir = "/home/dsemchin/Progression_models_simulations/EMDPM/experiments/qsub_jobs/qsub_results"
 os.makedirs(out_dir, exist_ok=True)
-out_path = os.path.join(out_dir, f"f_init_candidate_{current_candidate}_glm.npz")
+out_path = os.path.join(out_dir, f"f_init_glm_eigen_sparse03_{current_candidate}.npz")
 
 np.savez(out_path,
          theta_history=np.array(em.theta_history),
