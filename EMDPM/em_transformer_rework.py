@@ -69,8 +69,6 @@ class EM(BaseEstimator, TransformerMixin):
         self.verbose = verbose
         
     def fit(self, X: np.ndarray, y: np.ndarray = None):
-        import time
-        
         # 2025.6.22 - will temporarily assign class vars to regular vars, TODO: refactor class vars
         # ids = self.ids
         # dt = self.dt
